@@ -46,6 +46,7 @@ class _EmployeeDashboardScreenState extends State<EmployeeDashboardScreen> {
   bool _isLoading = true;
   String _errorMessage = '';
   Shift? _currentShift;
+  List<Shift> _employeeShifts = [];
   
   // Repositories
   final _employeeShiftRepository = EmployeeShiftRepository();
@@ -398,6 +399,8 @@ class _EmployeeDashboardScreenState extends State<EmployeeDashboardScreen> {
           );
           
           developer.log('Selected shift: ${_currentShift!.shiftNumber} with ID: ${_currentShift!.id}');
+          // Save all employee shifts for later selection when taking over nozzles
+          _employeeShifts = shifts;
           debugPrint('DEBUG: Selected shift: ${_currentShift!.shiftNumber}');
         } catch (e) {
           developer.log('Error finding current shift: $e');
@@ -405,6 +408,7 @@ class _EmployeeDashboardScreenState extends State<EmployeeDashboardScreen> {
           // If there's an error finding the current shift, just use the first one
           if (shifts.isNotEmpty) {
             _currentShift = shifts.first;
+            _employeeShifts = shifts;
           }
         }
       } else {
@@ -2899,7 +2903,7 @@ class _EmployeeDashboardScreenState extends State<EmployeeDashboardScreen> {
     );
   }
 
-// Assign current employee to a selected available nozzle
+  // Assign current employee to a selected available nozzle (opens flow to choose shift and dates)
   Future<void> _assignSelfToNozzle(Nozzle nozzle) async {
     if (_employeeId.isEmpty || _currentShift == null || (nozzle.id == null || nozzle.id!.isEmpty)) {
       showAnimatedSnackBar(
@@ -2909,40 +2913,534 @@ class _EmployeeDashboardScreenState extends State<EmployeeDashboardScreen> {
       );
       return;
     }
-
-    Navigator.pop(context); // Close selector
-
-    setState(() {
-      _isLoading = true;
-    });
-
-    final response = await _employeeNozzleAssignmentRepository.assignEmployeeToNozzle(
-      employeeId: _employeeId,
-      nozzleId: nozzle.id!,
-      shiftId: _currentShift!.id ?? '',
-      startDate: DateTime.now(),
-      endDate: null,
-    );
-
-    setState(() {
-      _isLoading = false;
-    });
-
-    if (response.success) {
-      showAnimatedSnackBar(
-        context: context,
-        message: 'Nozzle #${nozzle.nozzleNumber} assigned to you.',
-        isError: false,
-      );
-      await _refreshData();
-    } else {
-      showAnimatedSnackBar(
-        context: context,
-        message: response.errorMessage ?? 'Failed to assign nozzle',
-        isError: true,
-      );
-    }
+    // Let user choose shift and dates
+    await _showTakeOverAssignmentDialog(nozzle);
   }
+
+  Future<void> _showTakeOverAssignmentDialog(Nozzle nozzle) async {
+    // Ensure we have shifts loaded
+    if (_employeeShifts.isEmpty) {
+      debugPrint('DASHBOARD: Loading employee shifts for assignment dialog');
+      await _fetchCurrentShift();
+    }
+
+    Shift? selectedShift = _currentShift;
+    DateTime selectedStartDate = DateTime.now();
+    DateTime? selectedEndDate;
+
+    await showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) {
+        return StatefulBuilder(
+          builder: (context, setStateDialog) {
+            return Dialog(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
+              insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+              child: Container(
+                constraints: BoxConstraints(
+                  maxWidth: MediaQuery.of(context).size.width * 0.9,
+                  maxHeight: MediaQuery.of(context).size.height * 0.8,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // Header section with colored background
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(20),
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: [
+                            AppTheme.primaryOrange,
+                            AppTheme.primaryOrange.withValues(alpha: 0.8),
+                          ],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
+                        borderRadius: const BorderRadius.only(
+                          topLeft: Radius.circular(20),
+                          topRight: Radius.circular(20),
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                width: 44,
+                                height: 44,
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  shape: BoxShape.circle,
+                                ),
+                                child: Center(
+                                  child: Text(
+                                    '${nozzle.nozzleNumber}',
+                                    style: TextStyle(
+                                      fontSize: 20,
+                                      fontWeight: FontWeight.bold,
+                                      color: AppTheme.primaryOrange,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Take Over Nozzle #${nozzle.nozzleNumber}',
+                                      style: const TextStyle(
+                                        fontSize: 18,
+                                        fontWeight: FontWeight.bold,
+                                        color: Colors.white,
+                                      ),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      nozzle.fuelType ?? 'Unknown',
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        color: Colors.white.withValues(alpha: 0.9),
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    // Scrollable content area
+                    Flexible(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.all(20),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            // Shift selector section
+                            _buildSectionLabel('Select Shift', Icons.schedule),
+                            const SizedBox(height: 8),
+                            Container(
+                              decoration: BoxDecoration(
+                                color: Colors.grey.shade50,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: Colors.grey.shade300),
+                              ),
+                              child: DropdownButtonFormField<Shift>(
+                                value: selectedShift,
+                                items: _employeeShifts.map((s) {
+                                  return DropdownMenuItem<Shift>(
+                                    value: s,
+                                    child: Row(
+                                      children: [
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                          decoration: BoxDecoration(
+                                            color: AppTheme.primaryBlue.withValues(alpha: 0.1),
+                                            borderRadius: BorderRadius.circular(6),
+                                          ),
+                                          child: Text(
+                                            'Shift ${s.shiftNumber}',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.bold,
+                                              color: AppTheme.primaryBlue,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Flexible(
+                                          child: Text(
+                                            '(${s.startTime}-${s.endTime})',
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              color: Colors.grey.shade700,
+                                            ),
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                }).toList(),
+                                onChanged: (val) {
+                                  setStateDialog(() => selectedShift = val);
+                                },
+                                decoration: InputDecoration(
+                                  border: InputBorder.none,
+                                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                                  hintText: 'Choose a shift',
+                                  hintStyle: TextStyle(color: Colors.grey.shade500),
+                                ),
+                                icon: Padding(
+                                  padding: const EdgeInsets.only(right: 12),
+                                  child: Icon(Icons.arrow_drop_down, color: Colors.grey.shade600),
+                                ),
+                                isExpanded: true,
+                                dropdownColor: Colors.white,
+                              ),
+                            ),
+
+                            const SizedBox(height: 20),
+
+                            // Start date section
+                            _buildSectionLabel('Start Date', Icons.calendar_today),
+                            const SizedBox(height: 8),
+                            InkWell(
+                              onTap: () async {
+                                final picked = await showDatePicker(
+                                  context: context,
+                                  initialDate: selectedStartDate,
+                                  firstDate: DateTime.now().subtract(const Duration(days: 30)),
+                                  lastDate: DateTime.now().add(const Duration(days: 365)),
+                                  builder: (context, child) {
+                                    return Theme(
+                                      data: Theme.of(context).copyWith(
+                                        colorScheme: ColorScheme.light(
+                                          primary: AppTheme.primaryOrange,
+                                          onPrimary: Colors.white,
+                                          onSurface: Colors.grey.shade800,
+                                        ),
+                                      ),
+                                      child: child!,
+                                    );
+                                  },
+                                );
+                                if (picked != null) {
+                                  setStateDialog(() => selectedStartDate = picked);
+                                }
+                              },
+                              borderRadius: BorderRadius.circular(12),
+                              child: Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                                decoration: BoxDecoration(
+                                  color: Colors.grey.shade50,
+                                  border: Border.all(color: Colors.grey.shade300),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.event,
+                                      size: 20,
+                                      color: AppTheme.primaryOrange,
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Text(
+                                      DateFormat('EEE, MMM dd, yyyy').format(selectedStartDate),
+                                      style: TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w500,
+                                        color: Colors.grey.shade800,
+                                      ),
+                                    ),
+                                    const Spacer(),
+                                    Icon(
+                                      Icons.arrow_forward_ios,
+                                      size: 14,
+                                      color: Colors.grey.shade400,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+
+                            const SizedBox(height: 20),
+
+                            // End date section with clear option
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: _buildSectionLabel('End Date', Icons.event_available),
+                                ),
+                                Text(
+                                  'Optional',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: Colors.grey.shade500,
+                                    fontStyle: FontStyle.italic,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            InkWell(
+                              onTap: () async {
+                                final picked = await showDatePicker(
+                                  context: context,
+                                  initialDate: selectedEndDate ?? selectedStartDate.add(const Duration(days: 1)),
+                                  firstDate: selectedStartDate,
+                                  lastDate: DateTime.now().add(const Duration(days: 365)),
+                                  builder: (context, child) {
+                                    return Theme(
+                                      data: Theme.of(context).copyWith(
+                                        colorScheme: ColorScheme.light(
+                                          primary: AppTheme.primaryOrange,
+                                          onPrimary: Colors.white,
+                                          onSurface: Colors.grey.shade800,
+                                        ),
+                                      ),
+                                      child: child!,
+                                    );
+                                  },
+                                );
+                                if (picked != null) {
+                                  setStateDialog(() => selectedEndDate = picked);
+                                }
+                              },
+                              borderRadius: BorderRadius.circular(12),
+                              child: Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                                decoration: BoxDecoration(
+                                  color: selectedEndDate != null
+                                      ? Colors.grey.shade50
+                                      : Colors.grey.shade50,
+                                  border: Border.all(
+                                    color: selectedEndDate != null
+                                        ? Colors.grey.shade300
+                                        : Colors.grey.shade300,
+                                  ),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      selectedEndDate != null ? Icons.event : Icons.event_outlined,
+                                      size: 20,
+                                      color: selectedEndDate != null
+                                          ? AppTheme.primaryOrange
+                                          : Colors.grey.shade400,
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Text(
+                                        selectedEndDate != null
+                                            ? DateFormat('EEE, MMM dd, yyyy').format(selectedEndDate!)
+                                            : 'No end date',
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w500,
+                                          color: selectedEndDate != null
+                                              ? Colors.grey.shade800
+                                              : Colors.grey.shade500,
+                                        ),
+                                      ),
+                                    ),
+                                    if (selectedEndDate != null)
+                                      InkWell(
+                                        onTap: () => setStateDialog(() => selectedEndDate = null),
+                                        child: Container(
+                                          padding: const EdgeInsets.all(4),
+                                          decoration: BoxDecoration(
+                                            color: Colors.red.shade50,
+                                            shape: BoxShape.circle,
+                                          ),
+                                          child: Icon(
+                                            Icons.close,
+                                            size: 16,
+                                            color: Colors.red.shade700,
+                                          ),
+                                        ),
+                                      )
+                                    else
+                                      Icon(
+                                        Icons.arrow_forward_ios,
+                                        size: 14,
+                                        color: Colors.grey.shade400,
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+
+                            // Info message
+                            if (selectedEndDate == null) ...[
+                              const SizedBox(height: 12),
+                              Container(
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: Colors.blue.shade50,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(color: Colors.blue.shade200),
+                                ),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Icon(
+                                      Icons.info_outline,
+                                      size: 18,
+                                      color: Colors.blue.shade700,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        'No end date means this assignment will continue indefinitely',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: Colors.blue.shade900,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+
+                    // Action buttons at bottom
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: Colors.grey.shade50,
+                        border: Border(
+                          top: BorderSide(color: Colors.grey.shade200),
+                        ),
+                        borderRadius: const BorderRadius.only(
+                          bottomLeft: Radius.circular(20),
+                          bottomRight: Radius.circular(20),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton(
+                              onPressed: () => Navigator.pop(context),
+                              style: OutlinedButton.styleFrom(
+                                side: BorderSide(color: Colors.grey.shade400),
+                                padding: const EdgeInsets.symmetric(vertical: 14),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                              ),
+                              child: Text(
+                                'Cancel',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.grey.shade700,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            flex: 2,
+                            child: ElevatedButton(
+                              onPressed: selectedShift == null
+                                  ? null
+                                  : () async {
+                                Navigator.pop(context); // close dialog
+                                Navigator.pop(context); // close selector sheet if still open
+
+                                debugPrint('ASSIGN: Posting assignment for nozzle ${nozzle.id}');
+                                debugPrint('ASSIGN: shiftId=${selectedShift!.id}, startDate=${DateFormat('yyyy-MM-dd').format(selectedStartDate)}, endDate=${selectedEndDate != null ? DateFormat('yyyy-MM-dd').format(selectedEndDate!) : 'null'}');
+
+                                setState(() => _isLoading = true);
+                                final response = await _employeeNozzleAssignmentRepository.assignEmployeeToNozzle(
+                                  employeeId: _employeeId,
+                                  nozzleId: nozzle.id!,
+                                  shiftId: selectedShift!.id ?? '',
+                                  startDate: selectedStartDate,
+                                  endDate: selectedEndDate,
+                                );
+                                setState(() => _isLoading = false);
+
+                                if (response.success) {
+                                  showAnimatedSnackBar(
+                                    context: context,
+                                    message: 'Nozzle #${nozzle.nozzleNumber} assigned successfully!',
+                                    isError: false,
+                                  );
+                                  await _refreshData();
+                                } else {
+                                  showAnimatedSnackBar(
+                                    context: context,
+                                    message: response.errorMessage ?? 'Failed to assign nozzle',
+                                    isError: true,
+                                  );
+                                }
+                              },
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: selectedShift == null
+                                    ? Colors.grey.shade300
+                                    : AppTheme.primaryOrange,
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(vertical: 14),
+                                elevation: 0,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    Icons.check_circle_outline,
+                                    size: 18,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    'Assign Nozzle',
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+// Helper method to build section labels
+  Widget _buildSectionLabel(String label, IconData icon) {
+    return Row(
+      children: [
+        Icon(
+          icon,
+          size: 16,
+          color: Colors.grey.shade700,
+        ),
+        const SizedBox(width: 8),
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            color: Colors.grey.shade700,
+          ),
+        ),
+      ],
+    );
+  }
+
 
   // Card for displaying current fuel prices
   Widget _buildCurrentPricesCard() {
