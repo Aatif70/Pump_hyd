@@ -1500,31 +1500,48 @@ class _EmployeeDashboardScreenState extends State<EmployeeDashboardScreen> {
     }
   }
 
-  // Card for displaying current shift information
+// Card for displaying current shift information - COMPACT VERSION
   Widget _buildCurrentShiftCard(Shift shift) {
     // Get shift status
     final now = DateTime.now();
     final shiftDate = DateFormat('yyyy-MM-dd').format(now);
     final startDateTime = DateFormat('yyyy-MM-dd HH:mm').parse('$shiftDate ${shift.startTime}');
     var endDateTime = DateFormat('yyyy-MM-dd HH:mm').parse('$shiftDate ${shift.endTime}');
-    
+
     // Adjust for overnight shifts
     if (endDateTime.isBefore(startDateTime)) {
       endDateTime = endDateTime.add(const Duration(days: 1));
     }
-    
+
     // Determine shift status
     String shiftStatus = 'Upcoming';
     Color statusColor = Colors.orange;
-    
+    IconData statusIcon = Icons.schedule;
+
     if (now.isAfter(startDateTime) && now.isBefore(endDateTime)) {
       shiftStatus = 'Active';
       statusColor = Colors.green;
+      statusIcon = Icons.play_circle_filled;
     } else if (now.isAfter(endDateTime)) {
       shiftStatus = 'Completed';
       statusColor = Colors.blue;
+      statusIcon = Icons.check_circle;
     }
-    
+
+    // Calculate progress for active shifts
+    double progressPercent = 0.0;
+    int remainingMinutes = 0;
+
+    if (shiftStatus == 'Active') {
+      final totalDuration = endDateTime.difference(startDateTime).inMinutes;
+      final elapsedDuration = now.difference(startDateTime).inMinutes;
+      progressPercent = (elapsedDuration / totalDuration).clamp(0.0, 1.0);
+      remainingMinutes = totalDuration - elapsedDuration;
+    }
+
+    final remainingHours = remainingMinutes ~/ 60;
+    final remainingMins = remainingMinutes % 60;
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 10.0),
       child: Container(
@@ -1533,7 +1550,7 @@ class _EmployeeDashboardScreenState extends State<EmployeeDashboardScreen> {
           borderRadius: BorderRadius.circular(16),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha:0.05),
+              color: Colors.black.withValues(alpha: 0.05),
               blurRadius: 10,
               spreadRadius: 0,
               offset: Offset(0, 2),
@@ -1543,293 +1560,306 @@ class _EmployeeDashboardScreenState extends State<EmployeeDashboardScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Title row
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            // Compact header
+            Container(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    statusColor.withValues(alpha: 0.08),
+                    statusColor.withValues(alpha: 0.03),
+                  ],
+                ),
+                borderRadius: const BorderRadius.only(
+                  topLeft: Radius.circular(16),
+                  topRight: Radius.circular(16),
+                ),
+              ),
               child: Row(
                 children: [
                   Icon(
                     Icons.access_time_filled,
-                    color: AppTheme.primaryBlue,
+                    color: statusColor,
                     size: 18,
                   ),
                   const SizedBox(width: 8),
-                  Text(
-                    'Current Shift Assignment',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      fontSize: 15,
-                      color: Colors.grey.shade800,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            
-            // Shift period
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16.0),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(
-                    Icons.date_range,
-                    size: 14,
-                    color: Colors.grey.shade500,
-                  ),
-                  const SizedBox(width: 4),
                   Expanded(
-                    child: Text(
-                      'Today, ${DateFormat('dd MMMM yyyy').format(now)}',
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: Colors.grey.shade500,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-            
-            // Shift Info Card
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-              child: Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(12),
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      AppTheme.primaryBlue.withValues(alpha:0.05),
-                      AppTheme.primaryBlue.withValues(alpha:0.1),
-                    ],
-                  ),
-                  border: Border.all(
-                    color: AppTheme.primaryBlue.withValues(alpha:0.2),
-                  ),
-                ),
-                child: Column(
-                  children: [
-                    // Top row with shift number and status
-                    Row(
+                    child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // Shift number badge
-                        Container(
-                          width: 50,
-                          height: 50,
-                          decoration: BoxDecoration(
-                            color: AppTheme.primaryBlue,
-                            shape: BoxShape.circle,
+                        Text(
+                          'Current Shift Assignment',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 15,
+                            color: Colors.grey.shade800,
                           ),
-                          child: Center(
-                            child: Text(
-                              '#${shift.shiftNumber}',
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Today, ${DateFormat('dd MMMM yyyy').format(now)}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: Colors.grey.shade600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            // Main content - More compact
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                children: [
+                  // Shift info row - Horizontal layout
+                  Row(
+                    children: [
+                      // Shift number badge - Smaller
+                      Container(
+                        width: 56,
+                        height: 56,
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [
+                              statusColor,
+                              statusColor.withValues(alpha: 0.8),
+                            ],
+                          ),
+                          shape: BoxShape.circle,
+                          boxShadow: [
+                            BoxShadow(
+                              color: statusColor.withValues(alpha: 0.25),
+                              blurRadius: 8,
+                              offset: Offset(0, 3),
+                            ),
+                          ],
+                        ),
+                        child: Center(
+                          child: Text(
+                            '#${shift.shiftNumber}',
+                            style: TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+
+                      // Shift details - Compact
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Shift Number: ${shift.shiftNumber ?? 'N/A'}',
                               style: TextStyle(
-                                fontSize: 20,
+                                fontSize: 14,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.grey.shade800,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.timelapse,
+                                  size: 14,
+                                  color: Colors.grey.shade600,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  'Duration: ${shift.shiftDuration} hours',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.grey.shade600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+
+                      // Status badge
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: statusColor,
+                          borderRadius: BorderRadius.circular(16),
+                          boxShadow: [
+                            BoxShadow(
+                              color: statusColor.withValues(alpha: 0.25),
+                              blurRadius: 6,
+                              offset: Offset(0, 2),
+                            ),
+                          ],
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              statusIcon,
+                              size: 12,
+                              color: Colors.white,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              shiftStatus,
+                              style: TextStyle(
+                                fontSize: 11,
                                 fontWeight: FontWeight.bold,
                                 color: Colors.white,
                               ),
                             ),
-                          ),
+                          ],
                         ),
-                        const SizedBox(width: 16),
-                        
-                        // Shift details
+                      ),
+                    ],
+                  ),
+
+                  const SizedBox(height: 16),
+
+                  // Time display - More compact with centered layout
+                  Container(
+                    padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [
+                          Colors.grey.shade50,
+                          Colors.white,
+                        ],
+                      ),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: Colors.grey.shade200,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        // Start time - Compact
                         Expanded(
                           child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              // Shift ID and status
                               Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
-                                  Icon(
-                                    Icons.verified_outlined,
-                                    size: 14,
-                                    color: AppTheme.primaryBlue,
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    'Shift Number: ${shift.shiftNumber ?? 'N/A'}',
-                                    style: TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.bold,
-                                      color: Colors.grey.shade800,
-                                    ),
-                                  ),
-                                  const Spacer(),
                                   Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                    padding: const EdgeInsets.all(4),
                                     decoration: BoxDecoration(
-                                      color: statusColor.withValues(alpha:0.1),
-                                      borderRadius: BorderRadius.circular(12),
+                                      color: Colors.green.shade50,
+                                      shape: BoxShape.circle,
                                     ),
-                                    child: Text(
-                                      shiftStatus,
-                                      style: TextStyle(
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.bold,
-                                        color: statusColor,
-                                      ),
+                                    child: Icon(
+                                      Icons.play_arrow_rounded,
+                                      color: Colors.green.shade600,
+                                      size: 14,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    'START TIME',
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w600,
+                                      color: Colors.grey.shade600,
+                                      letterSpacing: 0.5,
                                     ),
                                   ),
                                 ],
                               ),
-                              const SizedBox(height: 6),
-                              
-                              // Shift duration
+                              const SizedBox(height: 8),
+                              Text(
+                                shift.startTime,
+                                style: TextStyle(
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.green.shade700,
+                                  fontFeatures: [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+
+                        // Arrow separator
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          child: Icon(
+                            Icons.arrow_forward_rounded,
+                            color: Colors.grey.shade400,
+                            size: 18,
+                          ),
+                        ),
+
+                        // End time - Compact
+                        Expanded(
+                          child: Column(
+                            children: [
                               Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
-                                  Icon(
-                                    Icons.timelapse,
-                                    size: 14,
-                                    color: Colors.grey.shade600,
+                                  Container(
+                                    padding: const EdgeInsets.all(4),
+                                    decoration: BoxDecoration(
+                                      color: Colors.red.shade50,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: Icon(
+                                      Icons.stop_rounded,
+                                      color: Colors.red.shade600,
+                                      size: 14,
+                                    ),
                                   ),
-                                  const SizedBox(width: 4),
+                                  const SizedBox(width: 6),
                                   Text(
-                                    'Duration: ${shift.shiftDuration} hours',
+                                    'END TIME',
                                     style: TextStyle(
-                                      fontSize: 12,
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w600,
                                       color: Colors.grey.shade600,
+                                      letterSpacing: 0.5,
                                     ),
                                   ),
                                 ],
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                shift.endTime,
+                                style: TextStyle(
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.red.shade700,
+                                  fontFeatures: [FontFeature.tabularFigures()],
+                                ),
                               ),
                             ],
                           ),
                         ),
                       ],
                     ),
-                    
-                    const SizedBox(height: 16),
-                    
-                    // Shift timings
-                    Container(
-                      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(10),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha:0.03),
-                            blurRadius: 4,
-                            spreadRadius: 0,
-                            offset: Offset(0, 1),
-                          ),
-                        ],
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          // Start time
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'START TIME',
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w600,
-                                    color: Colors.grey.shade500,
-                                    letterSpacing: 0.5,
-                                  ),
-                                ),
-                                const SizedBox(height: 6),
-                                Row(
-                                  children: [
-                                    Container(
-                                      padding: const EdgeInsets.all(4),
-                                      decoration: BoxDecoration(
-                                        color: Colors.green.shade100,
-                                        shape: BoxShape.circle,
-                                      ),
-                                      child: Icon(
-                                        Icons.play_arrow_rounded,
-                                        color: Colors.green.shade700,
-                                        size: 14,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      shift.startTime,
-                                      style: TextStyle(
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.bold,
-                                        color: Colors.grey.shade800,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ),
-                          
-                          // Divider
-                          Container(
-                            height: 40,
-                            width: 1,
-                            color: Colors.grey.shade200,
-                          ),
-                          
-                          // End time
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                Text(
-                                  'END TIME',
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w600,
-                                    color: Colors.grey.shade500,
-                                    letterSpacing: 0.5,
-                                  ),
-                                ),
-                                const SizedBox(height: 6),
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.end,
-                                  children: [
-                                    Container(
-                                      padding: const EdgeInsets.all(4),
-                                      decoration: BoxDecoration(
-                                        color: Colors.red.shade100,
-                                        shape: BoxShape.circle,
-                                      ),
-                                      child: Icon(
-                                        Icons.stop_rounded,
-                                        color: Colors.red.shade700,
-                                        size: 14,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      shift.endTime,
-                                      style: TextStyle(
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.bold,
-                                        color: Colors.grey.shade800,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
+                  ),
+
+                  // Progress indicator for active shifts - Compact
+                  if (shiftStatus == 'Active') ...[
+                    const SizedBox(height: 14),
+                    _buildCompactProgressIndicator(
+                      progressPercent,
+                      remainingHours,
+                      remainingMins,
+                      statusColor,
                     ),
-                    
-                    // Progress indicator
-                    if (shiftStatus == 'Active') ...[
-                      const SizedBox(height: 12),
-                      _buildShiftProgressIndicator(startDateTime, endDateTime),
-                    ],
                   ],
-                ),
+                ],
               ),
             ),
           ],
@@ -1837,94 +1867,168 @@ class _EmployeeDashboardScreenState extends State<EmployeeDashboardScreen> {
       ),
     );
   }
-  
-  // Helper method to build shift progress indicator
-  Widget _buildShiftProgressIndicator(DateTime startTime, DateTime endTime) {
-    final now = DateTime.now();
-    final totalDuration = endTime.difference(startTime).inMinutes;
-    final elapsedDuration = now.difference(startTime).inMinutes;
-    
-    // Calculate progress percentage (capped between 0-100%)
-    final progressPercent = (elapsedDuration / totalDuration).clamp(0.0, 1.0);
-    
-    // Format remaining time
-    final remainingMinutes = totalDuration - elapsedDuration;
-    final remainingHours = remainingMinutes ~/ 60;
-    final remainingMins = remainingMinutes % 60;
-    
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              'Shift Progress',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-                color: Colors.grey.shade600,
-              ),
-            ),
-            Text(
-              '${(progressPercent * 100).toInt()}%',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.bold,
-                color: AppTheme.primaryBlue,
-              ),
-            ),
+
+// Compact progress indicator - FIXED VERSION
+  Widget _buildCompactProgressIndicator(
+      double progressPercent,
+      int remainingHours,
+      int remainingMins,
+      Color primaryColor,
+      ) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [
+            primaryColor.withValues(alpha: 0.05),
+            primaryColor.withValues(alpha: 0.02),
           ],
         ),
-        const SizedBox(height: 6),
-        Stack(
-          children: [
-            // Background
-            Container(
-              height: 6,
-              width: double.infinity,
-              decoration: BoxDecoration(
-                color: Colors.grey.shade200,
-                borderRadius: BorderRadius.circular(3),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: primaryColor.withValues(alpha: 0.15),
+        ),
+      ),
+      child: Column(
+        children: [
+          // Header row - Compact
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: primaryColor.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Icon(
+                      Icons.trending_up,
+                      size: 14,
+                      color: primaryColor,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Shift Progress',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.grey.shade700,
+                    ),
+                  ),
+                ],
               ),
-            ),
-            // Progress
-            Container(
-              height: 6,
-              width: MediaQuery.of(context).size.width * 0.7 * progressPercent,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [AppTheme.primaryBlue, AppTheme.primaryBlue.withValues(alpha:0.7)],
-                  begin: Alignment.centerLeft,
-                  end: Alignment.centerRight,
+              // Percentage badge
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: primaryColor,
+                  borderRadius: BorderRadius.circular(12),
+                  boxShadow: [
+                    BoxShadow(
+                      color: primaryColor.withValues(alpha: 0.25),
+                      blurRadius: 6,
+                      offset: Offset(0, 2),
+                    ),
+                  ],
                 ),
-                borderRadius: BorderRadius.circular(3),
+                child: Text(
+                  '${(progressPercent * 100).toInt()}%',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                  ),
+                ),
               ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.end,
-          children: [
-            Icon(
-              Icons.timer_outlined,
-              size: 12,
-              color: Colors.grey.shade600,
-            ),
-            const SizedBox(width: 4),
-            Text(
-              'Remaining: ${remainingHours}h ${remainingMins}m',
-              style: TextStyle(
-                fontSize: 11,
-                color: Colors.grey.shade600,
+            ],
+          ),
+
+          const SizedBox(height: 10),
+
+          // Progress bar - FIXED with LayoutBuilder for accurate width
+          LayoutBuilder(
+            builder: (context, constraints) {
+              // constraints.maxWidth gives the actual available width
+              return ClipRRect(
+                borderRadius: BorderRadius.circular(6),
+                child: Stack(
+                  children: [
+                    // Background
+                    Container(
+                      height: 8,
+                      width: double.infinity,
+                      decoration: BoxDecoration(
+                        color: Colors.grey.shade200,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                    ),
+                    // Animated progress - Now accurate!
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 500),
+                      curve: Curves.easeInOut,
+                      height: 8,
+                      width: constraints.maxWidth * progressPercent, // FIXED: Use actual container width
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: [
+                            primaryColor,
+                            primaryColor.withValues(alpha: 0.7),
+                          ],
+                        ),
+                        borderRadius: BorderRadius.circular(6),
+                        boxShadow: [
+                          BoxShadow(
+                            color: primaryColor.withValues(alpha: 0.3),
+                            blurRadius: 4,
+                            offset: Offset(0, 1),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+
+          const SizedBox(height: 10),
+
+          // Remaining time - Inline
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                Icons.timer_outlined,
+                size: 14,
+                color: primaryColor,
               ),
-            ),
-          ],
-        ),
-      ],
+              const SizedBox(width: 6),
+              Text(
+                'Remaining: ',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Colors.grey.shade600,
+                ),
+              ),
+              Text(
+                '${remainingHours}h ${remainingMins}m',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.bold,
+                  color: primaryColor,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
+
+
   
   // Card for when no shift is assigned
   Widget _buildNoShiftCard() {
