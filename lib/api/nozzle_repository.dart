@@ -59,6 +59,9 @@ class NozzleRepository {
 
       developer.log('NozzleRepository: Response status code: ${response.statusCode}');
       developer.log('NozzleRepository: Response body: ${response.body}');
+      debugPrint('NOZZLE_REPO.getAllNozzles -> status: ${response.statusCode}');
+      debugPrint('NOZZLE_REPO.getAllNozzles -> url: $url');
+      debugPrint('NOZZLE_REPO.getAllNozzles -> hasAuth: ${headers.containsKey('Authorization')}');
 
       if (response.statusCode == ApiConstants.statusOk) {
         final List<dynamic> jsonData = json.decode(response.body);
@@ -78,7 +81,7 @@ class NozzleRepository {
         developer.log('NozzleRepository: Error response: ${response.body}');
         return ApiResponse<List<Nozzle>>(
           success: false,
-          errorMessage: 'Failed to fetch all nozzles: ${response.statusCode}',
+          errorMessage: 'Failed to fetch all nozzles: ${response.statusCode}${response.body.isNotEmpty ? ' - ${response.body}' : ''}',
         );
       }
     } catch (e) {
@@ -86,6 +89,40 @@ class NozzleRepository {
       return ApiResponse<List<Nozzle>>(
         success: false,
         errorMessage: 'Error: $e',
+      );
+    }
+  }
+
+  // Get all nozzles with fuel type override (fallback for restricted environments)
+  Future<ApiResponse<List<Nozzle>>> getAllNozzlesAllowDifferentFuelType() async {
+    developer.log('NozzleRepository: Getting all nozzles (allowDifferentFuelType=true)');
+    try {
+      final url = ApiConstants.getNozzleUrlWithFuelTypeOverride();
+      developer.log('NozzleRepository: Fallback API URL: $url');
+      final headers = await _getHeaders();
+      debugPrint('NOZZLE_REPO.getAllNozzlesAllowDifferentFuelType -> url: $url');
+      debugPrint('NOZZLE_REPO.getAllNozzlesAllowDifferentFuelType -> hasAuth: ${headers.containsKey('Authorization')}');
+
+      final response = await http.get(
+        Uri.parse(url),
+        headers: headers,
+      );
+
+      debugPrint('NOZZLE_REPO.getAllNozzlesAllowDifferentFuelType -> status: ${response.statusCode}');
+      if (response.statusCode == ApiConstants.statusOk) {
+        final List<dynamic> jsonData = json.decode(response.body);
+        final nozzles = jsonData.map((data) => Nozzle.fromJson(data)).toList();
+        return ApiResponse<List<Nozzle>>(success: true, data: nozzles);
+      } else {
+        return ApiResponse<List<Nozzle>>(
+          success: false,
+          errorMessage: 'Failed to fetch nozzles (override): ${response.statusCode}${response.body.isNotEmpty ? ' - ${response.body}' : ''}',
+        );
+      }
+    } catch (e) {
+      return ApiResponse<List<Nozzle>>(
+        success: false,
+        errorMessage: 'Error (override): $e',
       );
     }
   }

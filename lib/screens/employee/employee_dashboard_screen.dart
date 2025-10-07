@@ -6,9 +6,11 @@ import '../../api/employee_shift_repository.dart';
 import '../../api/fuel_type_repository.dart';
 import '../../api/nozzle_assignment_repository.dart';
 import '../../api/nozzle_repository.dart';
+import '../../api/employee_nozzle_assignment_repository.dart';
 import '../../api/pricing_repository.dart';
 import '../../models/employee_nozzle_assignment_model.dart';
 import '../../models/fuel_type_model.dart';
+import '../../models/nozzle_model.dart';
 import '../../models/price_model.dart';
 import '../../models/shift_model.dart';
 import '../../theme.dart';
@@ -52,6 +54,7 @@ class _EmployeeDashboardScreenState extends State<EmployeeDashboardScreen> {
   final _nozzleAssignmentRepository = NozzleAssignmentRepository();
   final _nozzleRepository = NozzleRepository();
   final _attendanceRepository = AttendanceRepository();
+  final _employeeNozzleAssignmentRepository = EmployeeNozzleAssignmentRepository();
   
   // Fuel price data
   List<FuelPrice> _currentPrices = [];
@@ -68,6 +71,11 @@ class _EmployeeDashboardScreenState extends State<EmployeeDashboardScreen> {
   List<EmployeeNozzleAssignment> _nozzleAssignments = [];
   bool _loadingNozzleAssignments = false;
   String _nozzleAssignmentErrorMessage = '';
+
+  // Available (unassigned) nozzles
+  List<Nozzle> _availableNozzles = [];
+  bool _loadingAvailableNozzles = false;
+  String _availableNozzleErrorMessage = '';
 
   // Check-in status
   bool _isCheckedIn = false;
@@ -167,6 +175,15 @@ class _EmployeeDashboardScreenState extends State<EmployeeDashboardScreen> {
           _loadingNozzleAssignments = false;
         });
       }));
+
+      // 4b. Load available (unassigned) nozzles
+      dataLoadingTasks.add(_fetchAvailableNozzles().catchError((e) {
+        _addDebugLog('Error loading available nozzles: $e');
+        setState(() {
+          _availableNozzleErrorMessage = 'Error: $e';
+          _loadingAvailableNozzles = false;
+        });
+      }));
       
       // 5. Fetch check-in status
       dataLoadingTasks.add(_fetchCheckInStatus().catchError((e) {
@@ -189,6 +206,7 @@ class _EmployeeDashboardScreenState extends State<EmployeeDashboardScreen> {
         _loadingPrices = false;
         _loadingFuelTypes = false;
         _loadingNozzleAssignments = false;
+        _loadingAvailableNozzles = false;
       });
     }
   }
@@ -444,6 +462,59 @@ class _EmployeeDashboardScreenState extends State<EmployeeDashboardScreen> {
       setState(() {
         _loadingNozzleAssignments = false;
         _nozzleAssignmentErrorMessage = 'Error: $e';
+      });
+    }
+  }
+
+  // Fetch all available (unassigned) nozzles employee can take over
+  Future<void> _fetchAvailableNozzles() async {
+    setState(() {
+      _loadingAvailableNozzles = true;
+      _availableNozzleErrorMessage = '';
+    });
+
+    try {
+      debugPrint('DASHBOARD: Fetching available nozzles via /api/Nozzle');
+      final response = await _nozzleRepository.getAllNozzles();
+
+      if (response.success && response.data != null) {
+        final allNozzles = response.data!;
+        debugPrint('DASHBOARD: /api/Nozzle returned ${allNozzles.length} items');
+
+        // Filter: unassigned only (no employee has started their shift on them)
+        final unassigned = allNozzles.where((n) => (n.assignedEmployee == null || n.assignedEmployee!.isEmpty)).toList();
+
+        setState(() {
+          _availableNozzles = unassigned;
+        });
+        developer.log('Loaded ${_availableNozzles.length} available unassigned nozzles');
+        debugPrint('DASHBOARD: Unassigned count: ${_availableNozzles.length}');
+      } else {
+        debugPrint('DASHBOARD: /api/Nozzle failed: ${response.errorMessage}');
+        // Fallback to alternate URL if we hit authorization or unknown issues
+        final fallback = await _nozzleRepository.getAllNozzlesAllowDifferentFuelType();
+        if (fallback.success && fallback.data != null) {
+          final allNozzles = fallback.data!;
+          debugPrint('DASHBOARD: fallback /api/Nozzle?allowDifferentFuelType=true returned ${allNozzles.length} items');
+          final unassigned = allNozzles.where((n) => (n.assignedEmployee == null || n.assignedEmployee!.isEmpty)).toList();
+          setState(() {
+            _availableNozzles = unassigned;
+            _availableNozzleErrorMessage = '';
+          });
+        } else {
+          setState(() {
+            _availableNozzleErrorMessage = response.errorMessage ?? fallback.errorMessage ?? 'Failed to load available nozzles';
+          });
+        }
+      }
+    } catch (e) {
+      developer.log('Exception in _fetchAvailableNozzles: $e');
+      setState(() {
+        _availableNozzleErrorMessage = 'Error: $e';
+      });
+    } finally {
+      setState(() {
+        _loadingAvailableNozzles = false;
       });
     }
   }
@@ -1927,7 +1998,6 @@ class _EmployeeDashboardScreenState extends State<EmployeeDashboardScreen> {
     );
   }
 
-  // Card for displaying employee nozzle assignment
   Widget _buildNozzleAssignmentCard() {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 10.0),
@@ -1937,7 +2007,7 @@ class _EmployeeDashboardScreenState extends State<EmployeeDashboardScreen> {
           borderRadius: BorderRadius.circular(16),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha:0.05),
+              color: Colors.black.withValues(alpha: 0.05),
               blurRadius: 10,
               spreadRadius: 0,
               offset: Offset(0, 2),
@@ -1947,46 +2017,69 @@ class _EmployeeDashboardScreenState extends State<EmployeeDashboardScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Title row
+            // Title row - Fixed overflow issue with Expanded
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(
-                    Icons.offline_bolt,
-                    color: AppTheme.primaryOrange,
-                    size: 18,
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Your Nozzle Assignments',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      fontSize: 15,
-                      color: Colors.grey.shade800,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  if (_nozzleAssignments.isNotEmpty)
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: AppTheme.primaryBlue.withValues(alpha:0.1),
-                        borderRadius: BorderRadius.circular(12),
+                  // First row: Icon, title, and badge
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.offline_bolt,
+                        color: AppTheme.primaryOrange,
+                        size: 18,
                       ),
-                      child: Text(
-                        '${_nozzleAssignments.length}',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w500,
-                          color: AppTheme.primaryBlue,
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Your Nozzle Assignments',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 15,
+                            color: Colors.grey.shade800,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
+                      if (_nozzleAssignments.isNotEmpty)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: AppTheme.primaryBlue.withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            '${_nozzleAssignments.length}',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w500,
+                              color: AppTheme.primaryBlue,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  // Second row: Button on new line for better responsiveness
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      onPressed: _showNozzleSelectorDialog,
+                      icon: const Icon(Icons.add_circle_outline, size: 16),
+                      label: const Text('Choose Nozzle'),
+                      style: TextButton.styleFrom(
+                        foregroundColor: AppTheme.primaryBlue,
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      ),
                     ),
+                  ),
                 ],
               ),
             ),
-            
+
             // Display error message if any
             if (_nozzleAssignmentErrorMessage.isNotEmpty && _nozzleAssignments.isEmpty)
               Padding(
@@ -1999,7 +2092,7 @@ class _EmployeeDashboardScreenState extends State<EmployeeDashboardScreen> {
                   ),
                 ),
               ),
-            
+
             // Display no assignments message if no error but empty list
             if (_nozzleAssignmentErrorMessage.isEmpty && _nozzleAssignments.isEmpty && !_loadingNozzleAssignments)
               Padding(
@@ -2024,239 +2117,284 @@ class _EmployeeDashboardScreenState extends State<EmployeeDashboardScreen> {
                   ),
                 ),
               ),
-            
+
             // Display nozzle assignments
             if (_nozzleAssignments.isNotEmpty)
-              Column(
-                children: _nozzleAssignments.map((assignment) => 
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        // Assignment period
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Icon(
-                              Icons.date_range,
-                              size: 14,
-                              color: Colors.grey.shade500,
-                            ),
-                            const SizedBox(width: 4),
-                            Expanded(
-                              child: Text(
-                                'Assignment: ${DateFormat('dd MMM').format(DateTime.parse(assignment.startDate))} - ${DateFormat('dd MMM yyyy').format(DateTime.parse(assignment.endDate))}',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: Colors.grey.shade500,
-                                ),
+              ListView.separated(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                itemCount: _nozzleAssignments.length,
+                separatorBuilder: (context, index) => Divider(
+                  height: 24,
+                  color: Colors.grey.shade200,
+                ),
+                itemBuilder: (context, index) {
+                  final assignment = _nozzleAssignments[index];
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Assignment period - Fixed overflow with Flexible
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(
+                            Icons.date_range,
+                            size: 14,
+                            color: Colors.grey.shade500,
+                          ),
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              'Assignment: ${DateFormat('dd MMM').format(DateTime.parse(assignment.startDate))} - ${DateFormat('dd MMM yyyy').format(DateTime.parse(assignment.endDate))}',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: Colors.grey.shade500,
                               ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        
-                        // Nozzle Info Card
-                        Container(
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(12),
-                            gradient: LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                              colors: [
-                                _getFuelTypeColor(assignment.fuelType).withValues(alpha:0.05),
-                                _getFuelTypeColor(assignment.fuelType).withValues(alpha:0.1),
-                              ],
-                            ),
-                            border: Border.all(
-                              color: _getFuelTypeColor(assignment.fuelType).withValues(alpha:0.2),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              // Nozzle number badge
-                              Container(
-                                width: 50,
-                                height: 50,
-                                decoration: BoxDecoration(
-                                  color: _getFuelTypeColor(assignment.fuelType),
-                                  shape: BoxShape.circle,
-                                ),
-                                child: Center(
-                                  child: Text(
-                                    assignment.nozzleNumber.toString(),
-                                    style: TextStyle(
-                                      fontSize: 22,
-                                      fontWeight: FontWeight.bold,
-                                      color: Colors.white,
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+
+                      // Nozzle Info Card - Fixed overflow issues
+                      Container(
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(12),
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [
+                              _getFuelTypeColor(assignment.fuelType).withValues(alpha: 0.05),
+                              _getFuelTypeColor(assignment.fuelType).withValues(alpha: 0.1),
+                            ],
+                          ),
+                          border: Border.all(
+                            color: _getFuelTypeColor(assignment.fuelType).withValues(alpha: 0.2),
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            // Top row with nozzle badge and details
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                // Nozzle number badge
+                                Container(
+                                  width: 50,
+                                  height: 50,
+                                  decoration: BoxDecoration(
+                                    color: _getFuelTypeColor(assignment.fuelType),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: Center(
+                                    child: Text(
+                                      assignment.nozzleNumber.toString(),
+                                      style: TextStyle(
+                                        fontSize: 22,
+                                        fontWeight: FontWeight.bold,
+                                        color: Colors.white,
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
-                              const SizedBox(width: 16),
-                              
-                              // Nozzle details
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    // Fuel type
-                                    Row(
-                                      children: [
-                                        Icon(
-                                          Icons.local_gas_station,
-                                          size: 14,
-                                          color: _getFuelTypeColor(assignment.fuelType),
-                                        ),
-                                        const SizedBox(width: 4),
-                                        Text(
-                                          assignment.fuelType,
-                                          style: TextStyle(
-                                            fontSize: 16,
-                                            fontWeight: FontWeight.bold,
+                                const SizedBox(width: 16),
+
+                                // Nozzle details - Fixed with Expanded
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      // Fuel type row - Fixed overflow
+                                      Row(
+                                        children: [
+                                          Icon(
+                                            Icons.local_gas_station,
+                                            size: 14,
                                             color: _getFuelTypeColor(assignment.fuelType),
                                           ),
-                                        ),
-                                        const Spacer(),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                          decoration: BoxDecoration(
-                                            color: assignment.isActive 
-                                                ? Colors.green.shade100
-                                                : Colors.grey.shade100,
-                                            borderRadius: BorderRadius.circular(12),
-                                          ),
-                                          child: Text(
-                                            assignment.isActive ? 'Active' : 'Inactive',
-                                            style: TextStyle(
-                                              fontSize: 10,
-                                              fontWeight: FontWeight.bold,
-                                              color: assignment.isActive
-                                                  ? Colors.green.shade700
-                                                  : Colors.grey.shade700,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 4),
-                                    
-                                    // Dispenser information
-                                    Row(
-                                      children: [
-                                        Icon(
-                                          Icons.ev_station_rounded,
-                                          size: 14,
-                                          color: Colors.grey.shade600,
-                                        ),
-                                        const SizedBox(width: 4),
-                                        Text(
-                                          'Dispenser #${assignment.fuelDispenserNo ?? 'N/A'}',
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            color: Colors.grey.shade600,
-                                            fontWeight: FontWeight.w500,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 8),
-                                    
-                                    // Shift info
-                                    Container(
-                                      padding: EdgeInsets.all(8),
-                                      decoration: BoxDecoration(
-                                        color: Colors.white,
-                                        borderRadius: BorderRadius.circular(8),
-                                      ),
-                                      child: Row(
-                                        children: [
+                                          const SizedBox(width: 4),
                                           Expanded(
-                                            child: Column(
-                                              crossAxisAlignment: CrossAxisAlignment.start,
-                                              children: [
-                                                Text(
-                                                  'Shift #${assignment.shiftNumber}',
-                                                  style: TextStyle(
-                                                    fontSize: 12,
-                                                    fontWeight: FontWeight.w600,
-                                                    color: Colors.grey.shade800,
-                                                  ),
-                                                ),
-                                                const SizedBox(height: 4),
-                                                Row(
-                                                  children: [
-                                                    Icon(
-                                                      Icons.schedule,
-                                                      size: 12,
-                                                      color: Colors.grey.shade600,
-                                                    ),
-                                                    const SizedBox(width: 4),
-                                                    Text(
-                                                      '${assignment.shiftStartTime.substring(0, 5)} - ${assignment.shiftEndTime.substring(0, 5)}',
-                                                      style: TextStyle(
-                                                        fontSize: 12,
-                                                        color: Colors.grey.shade600,
-                                                      ),
-                                                    ),
-                                                  ],
-                                                ),
-                                              ],
+                                            child: Text(
+                                              assignment.fuelType,
+                                              style: TextStyle(
+                                                fontSize: 16,
+                                                fontWeight: FontWeight.bold,
+                                                color: _getFuelTypeColor(assignment.fuelType),
+                                              ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
                                             ),
                                           ),
-                                          InkWell(
-                                            onTap: () {
-                                              // Save to SharedPreferences
-                                              _saveNozzleDataToPreferences(assignment);
-                                              
-                                              Navigator.push(
-                                                context,
-                                                MaterialPageRoute(
-                                                  builder: (context) => EnterNozzleReadingsScreen(
-                                                    nozzleId: assignment.nozzleId,
-                                                    shiftId: assignment.shiftId,
-                                                    fuelTankId: assignment.fuelTankId,
-                                                    petrolPumpId: assignment.petrolPumpId,
-                                                  ),
-                                                ),
-                                              );
-                                            },
-                                            child: Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                              decoration: BoxDecoration(
-                                                color: AppTheme.primaryBlue.withValues(alpha:0.1),
-                                                borderRadius: BorderRadius.circular(6),
-                                              ),
-                                              child: Text(
-                                                'Enter Readings',
-                                                style: TextStyle(
-                                                  fontSize: 10,
-                                                  fontWeight: FontWeight.bold,
-                                                  color: AppTheme.primaryBlue,
-                                                ),
+                                          const SizedBox(width: 4),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: assignment.isActive
+                                                  ? Colors.green.shade100
+                                                  : Colors.grey.shade100,
+                                              borderRadius: BorderRadius.circular(12),
+                                            ),
+                                            child: Text(
+                                              assignment.isActive ? 'Active' : 'Inactive',
+                                              style: TextStyle(
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.bold,
+                                                color: assignment.isActive
+                                                    ? Colors.green.shade700
+                                                    : Colors.grey.shade700,
                                               ),
                                             ),
                                           ),
                                         ],
                                       ),
-                                    ),
-                                  ],
+                                      const SizedBox(height: 4),
+
+                                      // Dispenser information
+                                      Row(
+                                        children: [
+                                          Icon(
+                                            Icons.ev_station_rounded,
+                                            size: 14,
+                                            color: Colors.grey.shade600,
+                                          ),
+                                          const SizedBox(width: 4),
+                                          Flexible(
+                                            child: Text(
+                                              'Dispenser #${assignment.fuelDispenserNo ?? 'N/A'}',
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: Colors.grey.shade600,
+                                                fontWeight: FontWeight.w500,
+                                              ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
                                 ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+
+                            // Shift info - Improved layout
+                            Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(8),
                               ),
-                            ],
-                          ),
+                              child: Column(
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              'Shift #${assignment.shiftNumber}',
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w600,
+                                                color: Colors.grey.shade800,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 4),
+                                            Row(
+                                              children: [
+                                                Icon(
+                                                  Icons.schedule,
+                                                  size: 12,
+                                                  color: Colors.grey.shade600,
+                                                ),
+                                                const SizedBox(width: 4),
+                                                Flexible(
+                                                  child: Text(
+                                                    '${assignment.shiftStartTime.substring(0, 5)} - ${assignment.shiftEndTime.substring(0, 5)}',
+                                                    style: TextStyle(
+                                                      fontSize: 12,
+                                                      color: Colors.grey.shade600,
+                                                    ),
+                                                    maxLines: 1,
+                                                    overflow: TextOverflow.ellipsis,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 8),
+                                  // Enter Readings button - Full width for better UX
+                                  SizedBox(
+                                    width: double.infinity,
+                                    child: InkWell(
+                                      onTap: () {
+                                        // Save to SharedPreferences
+                                        _saveNozzleDataToPreferences(assignment);
+
+                                        Navigator.push(
+                                          context,
+                                          MaterialPageRoute(
+                                            builder: (context) => EnterNozzleReadingsScreen(
+                                              nozzleId: assignment.nozzleId,
+                                              shiftId: assignment.shiftId,
+                                              fuelTankId: assignment.fuelTankId,
+                                              petrolPumpId: assignment.petrolPumpId,
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                      borderRadius: BorderRadius.circular(6),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                                        decoration: BoxDecoration(
+                                          color: AppTheme.primaryBlue,
+                                          borderRadius: BorderRadius.circular(6),
+                                        ),
+                                        child: Row(
+                                          mainAxisAlignment: MainAxisAlignment.center,
+                                          children: [
+                                            Icon(
+                                              Icons.edit_note,
+                                              size: 16,
+                                              color: Colors.white,
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Text(
+                                              'Enter Readings',
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.bold,
+                                                color: Colors.white,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                         ),
-                        if (_nozzleAssignments.last != assignment)
-                          Divider(height: 24, color: Colors.grey.shade200),
-                      ],
-                    ),
-                  )
-                ).toList(),
+                      ),
+                    ],
+                  );
+                },
               ),
-            
+
             // Loading indicator
             if (_loadingNozzleAssignments)
               Padding(
@@ -2276,6 +2414,534 @@ class _EmployeeDashboardScreenState extends State<EmployeeDashboardScreen> {
         ),
       ),
     );
+  }
+
+// Dialog to let employee choose nozzle(s) to work on (assigned first, then available)
+  void _showNozzleSelectorDialog() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (context) {
+        return DraggableScrollableSheet(
+          initialChildSize: 0.75,
+          minChildSize: 0.5,
+          maxChildSize: 0.95,
+          expand: false,
+          builder: (context, scrollController) {
+            return SafeArea(
+              child: Column(
+                children: [
+                  // Handle bar
+                  Container(
+                    margin: const EdgeInsets.only(top: 12, bottom: 8),
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: Colors.grey.shade300,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  // Header
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                    child: Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: AppTheme.primaryBlue.withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Icon(
+                            Icons.offline_bolt,
+                            size: 20,
+                            color: AppTheme.primaryBlue,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Select Nozzle',
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.grey.shade800,
+                                ),
+                              ),
+                              Text(
+                                'Choose a nozzle to work on',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.grey.shade600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close),
+                          onPressed: () => Navigator.pop(context),
+                          color: Colors.grey.shade600,
+                        ),
+                      ],
+                    ),
+                  ),
+                  Divider(height: 1, color: Colors.grey.shade200),
+                  // Content
+                  Expanded(
+                    child: RefreshIndicator(
+                      onRefresh: () async {
+                        await _fetchNozzleAssignments();
+                        await _fetchAvailableNozzles();
+                      },
+                      child: ListView(
+                        controller: scrollController,
+                        padding: const EdgeInsets.all(20),
+                        children: [
+                          // My assigned nozzles section
+                          Row(
+                            children: [
+                              Icon(
+                                Icons.assignment_ind,
+                                size: 16,
+                                color: Colors.grey.shade700,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                'My Nozzles',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  color: Colors.grey.shade700,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              if (_nozzleAssignments.isNotEmpty) ...[
+                                const SizedBox(width: 8),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.primaryBlue.withValues(alpha: 0.1),
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Text(
+                                    '${_nozzleAssignments.length}',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.bold,
+                                      color: AppTheme.primaryBlue,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          if (_loadingNozzleAssignments)
+                            const Center(
+                              child: Padding(
+                                padding: EdgeInsets.all(16),
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              ),
+                            )
+                          else if (_nozzleAssignments.isEmpty)
+                            Container(
+                              padding: const EdgeInsets.all(16),
+                              decoration: BoxDecoration(
+                                color: Colors.grey.shade50,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: Colors.grey.shade200),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.info_outline,
+                                    size: 20,
+                                    color: Colors.grey.shade500,
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Text(
+                                      'No nozzles assigned to you yet',
+                                      style: TextStyle(
+                                        color: Colors.grey.shade600,
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            )
+                          else
+                            ..._nozzleAssignments.map((assignment) => Container(
+                              margin: const EdgeInsets.only(bottom: 12),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: _getFuelTypeColor(assignment.fuelType).withValues(alpha: 0.3),
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: 0.03),
+                                    blurRadius: 4,
+                                    offset: Offset(0, 2),
+                                  ),
+                                ],
+                              ),
+                              child: InkWell(
+                                onTap: () {
+                                  // Save to preferences and navigate to Enter Readings
+                                  _saveNozzleDataToPreferences(assignment);
+                                  Navigator.pop(context);
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (context) => EnterNozzleReadingsScreen(
+                                        nozzleId: assignment.nozzleId,
+                                        shiftId: assignment.shiftId,
+                                        fuelTankId: assignment.fuelTankId,
+                                        petrolPumpId: assignment.petrolPumpId,
+                                      ),
+                                    ),
+                                  );
+                                },
+                                borderRadius: BorderRadius.circular(12),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(16),
+                                  child: Row(
+                                    children: [
+                                      // Nozzle badge
+                                      Container(
+                                        width: 50,
+                                        height: 50,
+                                        decoration: BoxDecoration(
+                                          color: _getFuelTypeColor(assignment.fuelType).withValues(alpha: 0.15),
+                                          shape: BoxShape.circle,
+                                          border: Border.all(
+                                            color: _getFuelTypeColor(assignment.fuelType).withValues(alpha: 0.5),
+                                            width: 2,
+                                          ),
+                                        ),
+                                        child: Center(
+                                          child: Text(
+                                            assignment.nozzleNumber.toString(),
+                                            style: TextStyle(
+                                              color: _getFuelTypeColor(assignment.fuelType),
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 18,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 16),
+                                      // Details
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Row(
+                                              children: [
+                                                Expanded(
+                                                  child: Text(
+                                                    '${assignment.fuelType} • Nozzle #${assignment.nozzleNumber}',
+                                                    style: TextStyle(
+                                                      fontWeight: FontWeight.w600,
+                                                      fontSize: 14,
+                                                      color: Colors.grey.shade800,
+                                                    ),
+                                                    maxLines: 1,
+                                                    overflow: TextOverflow.ellipsis,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                            const SizedBox(height: 4),
+                                            Text(
+                                              'Dispenser #${assignment.fuelDispenserNo ?? 'N/A'} • Shift #${assignment.shiftNumber}',
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: Colors.grey.shade600,
+                                              ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      Icon(
+                                        Icons.chevron_right,
+                                        color: Colors.grey.shade400,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            )),
+                          const SizedBox(height: 24),
+
+                          // Available nozzles section
+                          Row(
+                            children: [
+                              Icon(
+                                Icons.store,
+                                size: 16,
+                                color: Colors.grey.shade700,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                'Available Nozzles',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  color: Colors.grey.shade700,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              if (_availableNozzles.isNotEmpty) ...[
+                                const SizedBox(width: 8),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: Colors.green.withValues(alpha: 0.1),
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Text(
+                                    '${_availableNozzles.length}',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.bold,
+                                      color: Colors.green.shade700,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          if (_loadingAvailableNozzles)
+                            const Center(
+                              child: Padding(
+                                padding: EdgeInsets.all(16),
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              ),
+                            )
+                          else if (_availableNozzleErrorMessage.isNotEmpty)
+                            Container(
+                              padding: const EdgeInsets.all(16),
+                              decoration: BoxDecoration(
+                                color: Colors.red.shade50,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: Colors.red.shade200),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.error_outline,
+                                    size: 20,
+                                    color: Colors.red.shade700,
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Text(
+                                      _availableNozzleErrorMessage,
+                                      style: TextStyle(
+                                        color: Colors.red.shade700,
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            )
+                          else if (_availableNozzles.isEmpty)
+                              Container(
+                                padding: const EdgeInsets.all(16),
+                                decoration: BoxDecoration(
+                                  color: Colors.grey.shade50,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: Colors.grey.shade200),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.check_circle_outline,
+                                      size: 20,
+                                      color: Colors.grey.shade500,
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Text(
+                                        'No available nozzles right now',
+                                        style: TextStyle(
+                                          color: Colors.grey.shade600,
+                                          fontSize: 13,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            else
+                              ..._availableNozzles.map((nozzle) => Container(
+                                margin: const EdgeInsets.only(bottom: 12),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: (_getFuelTypeColor(nozzle.fuelType ?? 'Unknown')).withValues(alpha: 0.3),
+                                  ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: Colors.black.withValues(alpha: 0.03),
+                                      blurRadius: 4,
+                                      offset: Offset(0, 2),
+                                    ),
+                                  ],
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(16),
+                                  child: Row(
+                                    children: [
+                                      // Nozzle badge
+                                      Container(
+                                        width: 50,
+                                        height: 50,
+                                        decoration: BoxDecoration(
+                                          color: (_getFuelTypeColor(nozzle.fuelType ?? 'Unknown')).withValues(alpha: 0.15),
+                                          shape: BoxShape.circle,
+                                          border: Border.all(
+                                            color: (_getFuelTypeColor(nozzle.fuelType ?? 'Unknown')).withValues(alpha: 0.5),
+                                            width: 2,
+                                          ),
+                                        ),
+                                        child: Center(
+                                          child: Text(
+                                            nozzle.nozzleNumber.toString(),
+                                            style: TextStyle(
+                                              color: _getFuelTypeColor(nozzle.fuelType ?? 'Unknown'),
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 18,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 16),
+                                      // Details
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              // '${nozzle.fuelType ?? 'Unknown'} • Nozzle #${nozzle.nozzleNumber}',
+                                              'Nozzle #${nozzle.nozzleNumber} \n${nozzle.fuelType ?? 'Unknown'}',
+                                              style: TextStyle(
+                                                fontWeight: FontWeight.w600,
+                                                fontSize: 14,
+                                                color: Colors.grey.shade800,
+                                              ),
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                            const SizedBox(height: 4),
+                                            Text(
+                                              'Dispenser #${nozzle.fuelDispenserNumber ?? 'N/A'}',
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: Colors.grey.shade600,
+                                              ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(width: 12),
+                                      // Take Over button
+                                      ElevatedButton(
+                                        onPressed: () => _assignSelfToNozzle(nozzle),
+                                        style: ElevatedButton.styleFrom(
+                                          backgroundColor: AppTheme.primaryOrange,
+                                          foregroundColor: Colors.white,
+                                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                                          elevation: 0,
+                                          shape: RoundedRectangleBorder(
+                                            borderRadius: BorderRadius.circular(8),
+                                          ),
+                                        ),
+                                        child: const Text(
+                                          'Take Over',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              )),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+// Assign current employee to a selected available nozzle
+  Future<void> _assignSelfToNozzle(Nozzle nozzle) async {
+    if (_employeeId.isEmpty || _currentShift == null || (nozzle.id == null || nozzle.id!.isEmpty)) {
+      showAnimatedSnackBar(
+        context: context,
+        message: 'Cannot assign. Missing employee, shift, or nozzle info.',
+        isError: true,
+      );
+      return;
+    }
+
+    Navigator.pop(context); // Close selector
+
+    setState(() {
+      _isLoading = true;
+    });
+
+    final response = await _employeeNozzleAssignmentRepository.assignEmployeeToNozzle(
+      employeeId: _employeeId,
+      nozzleId: nozzle.id!,
+      shiftId: _currentShift!.id ?? '',
+      startDate: DateTime.now(),
+      endDate: null,
+    );
+
+    setState(() {
+      _isLoading = false;
+    });
+
+    if (response.success) {
+      showAnimatedSnackBar(
+        context: context,
+        message: 'Nozzle #${nozzle.nozzleNumber} assigned to you.',
+        isError: false,
+      );
+      await _refreshData();
+    } else {
+      showAnimatedSnackBar(
+        context: context,
+        message: response.errorMessage ?? 'Failed to assign nozzle',
+        isError: true,
+      );
+    }
   }
 
   // Card for displaying current fuel prices
